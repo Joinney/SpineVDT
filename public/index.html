@@ -342,11 +342,15 @@
         <input id="fileInput" type="file" multiple accept=".json,.skel,.atlas,.txt,.png,.jpg,.jpeg,.webp" hidden />
       </div>
       <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
-        <div class="card-title" style="font-size:11px;">Hoặc dán link file trực tiếp (URL)</div>
-        <input id="urlSkeleton" type="url" placeholder="Link .json hoặc .skel (bắt buộc)" />
+        <div class="card-title" style="font-size:11px;">Hoặc dán link file trực tiếp / Spine2d.net</div>
+        <input id="urlSkeleton" type="text" placeholder="Link .json/.skel, link spine2d.net hoặc Asset ID (UUID)" />
         <input id="urlAtlas" type="url" placeholder="Link .atlas (để trống = tự suy ra)" />
         <input id="urlPng" type="url" placeholder="Link .png (để trống = tự lấy theo .atlas)" />
-        <button id="loadUrlBtn">Nạp từ Link</button>
+        <div class="row">
+          <button id="loadUrlBtn" style="flex:1;">Nạp từ Link</button>
+          <button id="downloadSpine2dZipBtn" class="secondary" style="display:none;">Tải ZIP gốc</button>
+        </div>
+        <div id="spine2dInfoBox" style="display:none;background:#0f121a;border:1px solid var(--border);border-radius:6px;padding:8px;font-size:11.5px;line-height:1.5;color:var(--muted);"></div>
         <div class="progress-wrap" id="loadProgressWrap">
           <div class="progress-fill" id="loadProgressFill"></div>
         </div>
@@ -965,15 +969,159 @@
       }
     }
 
+    const SPINE2D_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    let currentSpine2dQuery = null;
+
+    function b64ToUint8Array(b64) {
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+
+    async function loadFromSpine2dNet(rawInput) {
+      const loadUrlBtn = document.getElementById("loadUrlBtn");
+      const zipBtn = document.getElementById("downloadSpine2dZipBtn");
+      const infoBox = document.getElementById("spine2dInfoBox");
+      loadUrlBtn.disabled = true;
+      zipBtn.style.display = "none";
+      infoBox.style.display = "none";
+      setLoadProgress(10, true);
+
+      try {
+        setStatus(loadStatusEl, "Đang tải gói Spine2d.net...");
+        addLog(`=== Tải từ Spine2d.net: ${rawInput} ===`);
+        const res = await fetch("/api/spine2d-net?id=" + encodeURIComponent(rawInput));
+        setLoadProgress(45);
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        addLog(`Đã nhận asset: ${data.name} (${data.textures.length} texture)`, "ok");
+
+        const isBinary = data.skelExt === "skel";
+        const skelBytes = b64ToUint8Array(data.skeletonBase64);
+        const skeletonDataRaw = isBinary
+          ? skelBytes.buffer
+          : new TextDecoder("utf-8").decode(skelBytes);
+        const atlasText = new TextDecoder("utf-8").decode(b64ToUint8Array(data.atlasBase64));
+
+        setLoadProgress(65);
+        const tempAtlas = new spine.TextureAtlas(atlasText);
+        const pageImages = {};
+        const texList = data.textures || [];
+        for (let i = 0; i < tempAtlas.pages.length; i++) {
+          const page = tempAtlas.pages[i];
+          const match =
+            texList.find((t) => t.name.toLowerCase() === page.name.toLowerCase()) ||
+            texList[i] ||
+            texList[0];
+          if (!match) throw new Error(`Thiếu texture cho trang atlas: ${page.name}`);
+          const bytes = b64ToUint8Array(match.base64);
+          const blob = new Blob([bytes], { type: match.mime || "image/png" });
+          const objUrl = URL.createObjectURL(blob);
+          pageImages[page.name] = await loadImageFromUrl(objUrl);
+          URL.revokeObjectURL(objUrl);
+        }
+        tempAtlas.dispose();
+
+        setLoadProgress(90);
+        setStatus(loadStatusEl, "Đang dựng khung xương Spine...");
+        await buildSpineFromBuffers({
+          baseName: data.baseName || data.name || "spine2d_asset",
+          atlasText,
+          pageImages,
+          skeletonDataRaw,
+          isBinary,
+        });
+
+        currentSpine2dQuery = data.id;
+        zipBtn.style.display = "inline-flex";
+        infoBox.style.display = "block";
+        const animHtml = data.anims?.length ? data.anims.join(", ") : "—";
+        const lockedHtml = data.locked?.length
+          ? `<div style="color:#fcd34d;margin-top:3px;">Anim bị khóa (cần tải trên site): ${data.locked.join(", ")}</div>`
+          : "";
+        infoBox.innerHTML =
+          `<div style="color:#e7eaf3;font-weight:600;">${data.name}</div>` +
+          `<div>License: ${data.license || "—"} • Anim: ${animHtml}</div>` +
+          lockedHtml;
+
+        setLoadProgress(100);
+        addLog(`Nạp Spine2d.net hoàn tất: ${data.name}`, "ok");
+      } catch (err) {
+        console.error(err);
+        addLog(`Lỗi Spine2d.net: ${err.message}`, "err");
+        setStatus(loadStatusEl, "Lỗi nạp từ Spine2d.net: " + err.message, "err");
+        setLoadProgress(0, false);
+      } finally {
+        loadUrlBtn.disabled = false;
+      }
+    }
+
+    async function downloadSpine2dZip() {
+      if (!currentSpine2dQuery) return;
+      const zipBtn = document.getElementById("downloadSpine2dZipBtn");
+      zipBtn.disabled = true;
+      try {
+        let fileHandle = null;
+        const suggestedName = `${(currentBaseName || "spine_asset").replace(/[^a-zA-Z0-9_-]/g, "_")}.zip`;
+        if (window.showSaveFilePicker) {
+          try {
+            fileHandle = await window.showSaveFilePicker({
+              suggestedName,
+              types: [{ description: "ZIP Archive", accept: { "application/zip": [".zip"] } }],
+            });
+          } catch (pickErr) {
+            if (pickErr.name === "AbortError") return;
+            throw pickErr;
+          }
+        }
+        setStatus(loadStatusEl, "Đang đóng gói ZIP gốc...");
+        const res = await fetch("/api/spine2d-net?download=zip&id=" + encodeURIComponent(currentSpine2dQuery));
+        if (!res.ok) {
+          const j = await res.json().catch(() => ({}));
+          throw new Error(j.error || `HTTP ${res.status}`);
+        }
+        const blob = await res.blob();
+        if (fileHandle) {
+          const writable = await fileHandle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          setStatus(loadStatusEl, `Đã lưu ZIP gốc: ${fileHandle.name}`, "ok");
+        } else {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = suggestedName;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+          setStatus(loadStatusEl, `Đã tải ZIP gốc: ${suggestedName}`, "ok");
+        }
+      } catch (err) {
+        setStatus(loadStatusEl, "Lỗi tải ZIP: " + err.message, "err");
+      } finally {
+        zipBtn.disabled = false;
+      }
+    }
+
     async function loadFromUrls() {
       const rawInput = document.getElementById("urlSkeleton").value.trim();
       let atlasUrl = document.getElementById("urlAtlas").value.trim();
       let pngUrlInput = document.getElementById("urlPng").value.trim();
 
       if (!rawInput) {
-        setStatus(loadStatusEl, "Vui lòng dán link file (.json, .skel, .atlas hoặc .png)!", "err");
+        setStatus(loadStatusEl, "Vui lòng dán link file (.json, .skel, .atlas, .png hoặc link/ID spine2d.net)!", "err");
         return;
       }
+
+      if (/spine2d\.net/i.test(rawInput) || (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawInput) && SPINE2D_UUID_RE.test(rawInput))) {
+        return loadFromSpine2dNet(rawInput);
+      }
+
+      document.getElementById("downloadSpine2dZipBtn").style.display = "none";
+      document.getElementById("spine2dInfoBox").style.display = "none";
+      currentSpine2dQuery = null;
 
       const loadUrlBtn = document.getElementById("loadUrlBtn");
       loadUrlBtn.disabled = true;
@@ -1527,6 +1675,7 @@
       }
     };
     document.getElementById("loadUrlBtn").onclick = loadFromUrls;
+    document.getElementById("downloadSpine2dZipBtn").onclick = downloadSpine2dZip;
     dataModeEl.onchange = loadFromWorkspace;
     canvasSizeSelectEl.onchange = updateCanvasSize;
     document.getElementById("customWidthInput").onchange = updateCanvasSize;

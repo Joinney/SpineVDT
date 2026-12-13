@@ -2,6 +2,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
+const { extractId: extractSpine2dId, fetchSpine2dAsset } = require("./lib/spine2d-net");
 
 const PORT = 3456;
 const TOOL_DIR = __dirname;
@@ -204,6 +205,29 @@ const server = http.createServer(async (req, res) => {
       return res.end(buf);
     }
 
+    if (req.method === "GET" && pathname === "/api/spine2d-net") {
+      const id = extractSpine2dId(reqUrl.searchParams.get("id") || "");
+      if (!id) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: "Không tìm thấy asset ID trong link (dạng .../assets/<uuid> hoặc UUID).",
+        });
+      }
+      const asset = await fetchSpine2dAsset(id);
+      if (reqUrl.searchParams.get("download") === "zip") {
+        const zipBuf = asset.buildZipBuffer();
+        const zipName = `${asset.baseName}.zip`;
+        res.writeHead(200, {
+          "Content-Type": "application/zip",
+          "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}`,
+          "Content-Length": zipBuf.length,
+        });
+        return res.end(zipBuf);
+      }
+      const { buildZipBuffer, ...jsonPayload } = asset;
+      return sendJson(res, 200, jsonPayload);
+    }
+
     if (req.method === "GET" && pathname.startsWith("/assets/")) {
       const rel = pathname.slice("/assets/".length);
       const filePath = safePath(WORKSPACE_DIR, rel);
@@ -332,32 +356,6 @@ const server = http.createServer(async (req, res) => {
           "0",
           "-f",
           "apng",
-          outPath,
-        ];
-      } else if (format === "webp") {
-        outFile = `${safeBase}_${stamp}.webp`;
-        const outPath = path.join(sessionDir, outFile);
-        ffmpegArgs = [
-          "-y",
-          "-framerate",
-          String(rate),
-          "-i",
-          inputPattern,
-          "-c:v",
-          "libwebp",
-          "-pix_fmt",
-          "yuva420p",
-          "-lossless",
-          "0",
-          "-q:v",
-          "85",
-          "-loop",
-          "0",
-          "-preset",
-          "default",
-          "-an",
-          "-vsync",
-          "0",
           outPath,
         ];
       } else if (format === "mp4") {

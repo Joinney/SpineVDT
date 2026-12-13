@@ -6,3 +6,8 @@
   from = "/api/fetch-url"
   to = "/.netlify/functions/fetch-url"
   status = 200
+
+[[redirects]]
+  from = "/api/spine2d-net"
+  to = "/.netlify/functions/spine2d-net"
+  status = 200
