@@ -21,8 +21,30 @@
 - **Ghép ảnh Avatar (tuỳ chọn)**:
   - Ghép ảnh đại diện hình tròn hoặc hình vuông vào giữa khung, tuỳ chỉnh kích thước `5%` – `150%`.
 - **Xuất file & chọn nơi lưu trực tiếp**:
-  - Hỗ trợ xuất **GIF động (trong suốt)**, **WebM (video trong suốt)**, **APNG**, **MP4 (H.264)** và **Chuỗi ảnh PNG** ở `24` / `30` / `60` fps.
+  - Hỗ trợ xuất **GIF động (trong suốt)**, **WebM (video trong suốt)**, **APNG**, **MP4 (H.264)** và **Chuỗi ảnh PNG** ở `24` / `30` / `40` / `60` fps.
   - Mở hộp thoại chọn thư mục/tên file để lưu trực tiếp về máy.
+- **Tích hợp tải từ `spine2d.net`**:
+  - Dán link tác phẩm hoặc **Asset ID (UUID)** vào ô **Nạp từ Link** để xem trước, xuất ảnh động hoặc bấm **Tải ZIP gốc** (`.json`/`.atlas`/`.webp`).
+
+---
+
+## Hướng dẫn lấy link Spine để nạp vào SpineVDT
+
+### 1. Trang `https://www.357p.com/`
+1. Mở trang chi tiết tác phẩm cần lấy (`.../Details/...`).
+2. Nhấn **F12** -> chọn tab **Elements**.
+3. Tìm thẻ `<spine-skeleton>` (nằm trong `<div id="detailSpinePlayer">`), copy đường dẫn ở thuộc tính `skeleton="..."` (ví dụ: `/api/spinefile/121041/.../m_wferic.skel`).
+4. Ghép thêm `https://www.357p.com` ở đầu thành link đầy đủ và **đổi đuôi `.skel` sang `.json`** (ví dụ: `https://www.357p.com/api/spinefile/.../m_wferic.json`), rồi dán vào ô **Nạp từ Link** trong SpineVDT.
+
+![Hướng dẫn lấy link 357p.com](docs/guide_357p.jpg)
+
+### 2. Trang `https://www.spine2d.net/`
+1. Mở tác phẩm cần lấy trên `spine2d.net`.
+2. Nhấn **F12** -> chọn tab **Network** (lọc **Fetch/XHR**).
+3. Bấm vào một request API (ví dụ `rating-summary?assetId=...` hoặc `comments?assetId=...`), xem mục **Headers** -> `Request URL` để lấy giá trị `assetId` (UUID) — hoặc copy trực tiếp mục **Asset ID** trong popup tác phẩm.
+4. Dán **UUID** đó (hoặc link `https://www.spine2d.net/vi/assets/<uuid>`) vào ô **Nạp từ Link** trong SpineVDT để xem trước, xuất animation hoặc bấm **Tải ZIP gốc**.
+
+![Hướng dẫn lấy ID spine2d.net](docs/guide_spine2d.jpg)
 
 ---
 
